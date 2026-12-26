@@ -24,39 +24,32 @@ DEFAULT_FORCE_RUN = False
 # ==========================================
 
 def is_market_open():
-    # GitHub Actions માંથી force_run True હોય તો માર્કેટ બંધ હોય તો પણ ચાલશે
     env_force = os.getenv("FORCE_RUN", "").lower() == "true"
     if DEFAULT_FORCE_RUN or env_force:
         return True
 
     ist = pytz.timezone("Asia/Kolkata")
     now = dt.datetime.now(ist)
-    if now.weekday() >= 5:  # શનિવાર-રવિવાર બંધ
+    if now.weekday() >= 5:
         return False
 
     mins = now.hour * 60 + now.minute
-    # 9:15 AM (555) થી 3:35 PM (935) IST
     return 555 <= mins <= 935
 
 def get_gspread_client():
     creds_json = json.loads(os.environ["GCP_CREDENTIALS"])
     scope = [
         "https://google.com",
+        "https://googleapis.com",
+        "https://googleapis.com",
         "https://googleapis.com"
     ]
     creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_json, scope)
     return gspread.authorize(creds)
 
-def get_gspread_client():
-    creds_json = json.loads(os.environ["GCP_CREDENTIALS"])
-    scope = [
-        "https://google.com",
-        "https://googleapis.com",
-        "https://googleapis.com",
-        "https://googleapis.com"
-    ]
-    creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_json, scope)
-    return gspread.authorize(creds)
+def get_upstox_token(client):
+    sheet = client.open(TOKEN_SHEET_NAME).worksheet(TOKEN_TAB_NAME)
+    return sheet.acell(TOKEN_CELL).value.strip()
 
 def fetch_nse_instruments():
     url = "https://upstox.com"
@@ -154,7 +147,7 @@ def main():
     master_ws.update("A1", [[f"Last Updated: {ist_now} IST", f"Total Stocks: {len(out_df)}"]])
     master_ws.update("A3", [headers] + out_df.values.tolist())
 
-    # 2. Dashboard ટેબમાં Top 52W High નજીકના / Strong સ્ટોક્સ અપડેટ કરો
+    # 2. Dashboard ટેબમાં Top 52W High નજીકના સ્ટોક્સ અપડેટ કરો
     dash_ws = get_or_create_worksheet(spreadsheet, DASHBOARD_TAB, rows=500, cols=20)
     near_52w_high = out_df[(out_df["% From 52W High"] <= 3.0) & (out_df["52W High"] > 0)].copy()
     dash_ws.clear()
@@ -165,4 +158,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
