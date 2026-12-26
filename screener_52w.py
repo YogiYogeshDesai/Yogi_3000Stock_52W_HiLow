@@ -214,7 +214,7 @@ def parse_dmy(date_str):
     except Exception:
         return dt.datetime.min
 
-def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
+def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx, last_col_idx=12):
     sheet_id = ws.id
     meta = spreadsheet.fetch_sheet_metadata()
     requests_body = []
@@ -225,6 +225,83 @@ def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
                 requests_body.append({
                     "deleteConditionalFormatRule": {"sheetId": sheet_id, "index": idx}
                 })
+
+    # 1. Summary Header (Row 2: B2:G2) ફોર્મેટિંગ
+    requests_body.append({
+        "repeatCell": {
+            "range": {
+                "sheetId": sheet_id,
+                "startRowIndex": 1, "endRowIndex": 2,
+                "startColumnIndex": 1, "endColumnIndex": 7
+            },
+            "cell": {
+                "userEnteredFormat": {
+                    "backgroundColor": {"red": 0.16, "green": 0.24, "blue": 0.36},
+                    "textFormat": {"foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0}, "bold": True, "fontSize": 9},
+                    "horizontalAlignment": "CENTER",
+                    "verticalAlignment": "MIDDLE",
+                    "wrapStrategy": "WRAP"
+                }
+            },
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)"
+        }
+    })
+
+    # 2. Summary Values (Row 3: B3:G3) ફોર્મેટિંગ
+    requests_body.append({
+        "repeatCell": {
+            "range": {
+                "sheetId": sheet_id,
+                "startRowIndex": 2, "endRowIndex": 3,
+                "startColumnIndex": 1, "endColumnIndex": 7
+            },
+            "cell": {
+                "userEnteredFormat": {
+                    "backgroundColor": {"red": 0.94, "green": 0.96, "blue": 0.99},
+                    "textFormat": {"foregroundColor": {"red": 0.10, "green": 0.15, "blue": 0.25}, "bold": True, "fontSize": 11},
+                    "horizontalAlignment": "CENTER",
+                    "verticalAlignment": "MIDDLE"
+                }
+            },
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment)"
+        }
+    })
+
+    # Summary Box (B2:G3) ને બોર્ડર આપો
+    border_style = {"style": "SOLID", "width": 1, "color": {"red": 0.75, "green": 0.80, "blue": 0.88}}
+    requests_body.append({
+        "updateBorders": {
+            "range": {
+                "sheetId": sheet_id,
+                "startRowIndex": 1, "endRowIndex": 3,
+                "startColumnIndex": 1, "endColumnIndex": 7
+            },
+            "top": border_style, "bottom": border_style,
+            "left": border_style, "right": border_style,
+            "innerHorizontal": border_style, "innerVertical": border_style
+        }
+    })
+
+    # 3. Main Table Header (Row 5: B5 થી છેલ્લા કોલમ સુધી) ફોર્મેટિંગ
+    requests_body.append({
+        "repeatCell": {
+            "range": {
+                "sheetId": sheet_id,
+                "startRowIndex": 4, "endRowIndex": 5,
+                "startColumnIndex": 1, "endColumnIndex": last_col_idx
+            },
+            "cell": {
+                "userEnteredFormat": {
+                    "backgroundColor": {"red": 0.12, "green": 0.31, "blue": 0.47},
+                    "textFormat": {"foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0}, "bold": True, "fontSize": 10},
+                    "horizontalAlignment": "CENTER",
+                    "verticalAlignment": "MIDDLE",
+                    "wrapStrategy": "WRAP"
+                }
+            },
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)"
+        }
+    })
 
     def add_text_rule(col_start, col_end, text_val, bg_rgb, fg_rgb, bold=True):
         requests_body.append({
@@ -252,8 +329,10 @@ def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
             }
         })
 
+    # 4. FNO માટે વાદળી બેકગ્રાઉન્ડ
     add_text_rule(1, 2, "FNO", {"red": 0.85, "green": 0.92, "blue": 0.99}, {"red": 0.05, "green": 0.25, "blue": 0.55})
 
+    # 5. Status કોલમ માટે કલર રૂલ્સ
     if status_col_idx is not None:
         green_bg = {"red": 0.85, "green": 0.92, "blue": 0.83}
         green_fg = {"red": 0.10, "green": 0.42, "blue": 0.15}
@@ -270,6 +349,7 @@ def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
 
     if requests_body:
         spreadsheet.batch_update({"requests": requests_body})
+)
 def main():
     if not is_market_open():
         print("Market closed (outside 9:15 AM - 3:35 PM IST). Skipping update.")
