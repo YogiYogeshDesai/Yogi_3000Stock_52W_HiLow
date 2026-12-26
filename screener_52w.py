@@ -69,7 +69,7 @@ def format_candle_date(ts_str):
         return d.strftime("%d/%m/%y")
     except Exception:
         return ts_str[:10]
-def fetch_single_history(token, inst_key, symbol, from_date, to_date):
+def fetch_single_history(token, inst_key, symbol, from_date, to_date, week_cutoff, month_cutoff):
     host = "api" + "." + "upstox" + "." + "com"
     encoded_key = urllib.parse.quote(inst_key, safe="")
     url = f"https://{host}/v2/historical-candle/{encoded_key}/day/{to_date}/{from_date}"
@@ -93,22 +93,34 @@ def fetch_single_history(token, inst_key, symbol, from_date, to_date):
                     if not valid:
                         return symbol, None
 
+                    # 52W High & Date
                     max_52w_c = max(valid, key=lambda c: c[2])
                     h52 = round(float(max_52w_c[2]), 2)
                     h52_date = format_candle_date(max_52w_c[0])
 
+                    # 52W Low & Date
                     min_52w_c = min(valid, key=lambda c: c[3])
                     l52 = round(float(min_52w_c[3]), 2)
                     l52_date = format_candle_date(min_52w_c[0])
 
-                    return symbol, [h52, h52_date, l52, l52_date]
+                    # Month High/Low (છેલ્લા 30 દિવસ)
+                    month_c = [c for c in valid if c[0][:10] >= month_cutoff] or valid[:22]
+                    m_high = round(float(max(c[2] for c in month_c)), 2)
+                    m_low = round(float(min(c[3] for c in month_c)), 2)
+
+                    # Week High/Low (છેલ્લા 7 દિવસ)
+                    week_c = [c for c in valid if c[0][:10] >= week_cutoff] or valid[:5]
+                    w_high = round(float(max(c[2] for c in week_c)), 2)
+                    w_low = round(float(min(c[3] for c in week_c)), 2)
+
+                    return symbol, [w_high, w_low, m_high, m_low, h52, h52_date, l52, l52_date]
             break
         except Exception:
             time.sleep(0.5)
     return symbol, None
 
 def get_or_update_52w_ref(spreadsheet, token, eq_df):
-    ref_ws = get_or_create_worksheet(spreadsheet, REF_52W_TAB, rows=3500, cols=10)
+    ref_ws = get_or_create_worksheet(spreadsheet, REF_52W_TAB, rows=3500, cols=12)
     ist = pytz.timezone("Asia/Kolkata")
     now_ist = dt.datetime.now(ist)
     today_str = now_ist.strftime("%Y-%m-%d")
@@ -116,31 +128,37 @@ def get_or_update_52w_ref(spreadsheet, token, eq_df):
     existing_vals = ref_ws.get_all_values()
     ref_map = {}
 
-    if len(existing_vals) > 2 and existing_vals[0][0] == f"REF_V5:{today_str}":
+    if len(existing_vals) > 2 and existing_vals[0][0] == f"REF_WM52:{today_str}":
         for r in existing_vals[2:]:
-            if len(r) >= 5 and r[0]:
+            if len(r) >= 9 and r[0]:
                 try:
-                    ref_map[r[0]] = [float(r[1]), r[2], float(r[3]), r[4]]
+                    ref_map[r[0]] = [
+                        float(r[1]), float(r[2]),
+                        float(r[3]), float(r[4]),
+                        float(r[5]), r[6],
+                        float(r[7]), r[8]
+                    ]
                 except ValueError:
                     continue
 
-    # જે સ્ટોક્સ હજી 52W_Ref માં નથી આવ્યા તેમાંથી એક વખતમાં વધુમાં વધુ 650 સ્ટોક્સ ફેચ કરો
     missing_df = eq_df[~eq_df["trading_symbol"].isin(ref_map.keys())].head(650)
 
     if len(missing_df) == 0:
         print(f"All {len(ref_map)} symbols loaded from {REF_52W_TAB} cache (fast mode).")
         return ref_map
 
-    print(f"Cached: {len(ref_map)} | Fetching next {len(missing_df)} symbols...")
+    print(f"Cached: {len(ref_map)} | Fetching next {len(missing_df)} symbols (Week/Month/52W)...")
     to_date = today_str
     from_date = (now_ist - dt.timedelta(days=366)).strftime("%Y-%m-%d")
+    week_cutoff = (now_ist - dt.timedelta(days=7)).strftime("%Y-%m-%d")
+    month_cutoff = (now_ist - dt.timedelta(days=30)).strftime("%Y-%m-%d")
 
     new_count = 0
     with ThreadPoolExecutor(max_workers=4) as executor:
         futures = {
             executor.submit(
                 fetch_single_history, token, row["instrument_key"], row["trading_symbol"],
-                from_date, to_date
+                from_date, to_date, week_cutoff, month_cutoff
             ): row["trading_symbol"]
             for _, row in missing_df.iterrows()
         }
@@ -153,9 +171,9 @@ def get_or_update_52w_ref(spreadsheet, token, eq_df):
     print(f"Fetched {new_count} new symbols. Total cached now: {len(ref_map)}")
     if len(ref_map) > 0:
         ref_rows = [[sym] + val for sym, val in sorted(ref_map.items())]
-        ref_headers = ["Symbol", "52W High", "52W High Date", "52W Low", "52W Low Date"]
+        ref_headers = ["Symbol", "Week High", "Week Low", "Month High", "Month Low", "52W High", "52W High Date", "52W Low", "52W Low Date"]
         ref_ws.clear()
-        ref_ws.update("A1", [[f"REF_V5:{today_str}", f"Total Symbols: {len(ref_rows)}"]])
+        ref_ws.update("A1", [[f"REF_WM52:{today_str}", f"Total Symbols: {len(ref_rows)}"]])
         ref_ws.update("A2", [ref_headers] + ref_rows)
     return ref_map
 def fetch_market_quotes(token, instrument_keys):
@@ -214,24 +232,46 @@ def main():
 
         stats = ref_map.get(sym)
         if stats:
-            h52, h52_date, l52, l52_date = stats
-            if high_p > h52:
-                h52 = high_p
-                h52_date = today_date_label
-            if 0 < low_p < l52:
-                l52 = low_p
-                l52_date = today_date_label
+            w_high, w_low, m_high, m_low, h52, h52_date, l52, l52_date = stats
+
+            if high_p > 0:
+                w_high = round(max(w_high, high_p), 2)
+                m_high = round(max(m_high, high_p), 2)
+                if high_p > h52:
+                    h52 = high_p
+                    h52_date = today_date_label
+
+            if low_p > 0:
+                w_low = round(min(w_low, low_p), 2)
+                m_low = round(min(m_low, low_p), 2)
+                if low_p < l52:
+                    l52 = low_p
+                    l52_date = today_date_label
         else:
+            w_high, w_low = high_p, low_p
+            m_high, m_low = high_p, low_p
             h52, h52_date = high_p, ""
             l52, l52_date = low_p, ""
 
-        rows.append([sym, ltp, h52, h52_date, l52, l52_date])
+        rows.append([
+            sym, ltp,
+            w_high, w_low,
+            m_high, m_low,
+            h52, h52_date,
+            l52, l52_date
+        ])
 
     rows.sort(key=lambda x: x[0])
 
-    headers = ["Symbol", "LTP", "52W High", "52W High Date", "52W Low", "52W Low Date"]
+    headers = [
+        "Symbol", "LTP",
+        "Week High", "Week Low",
+        "Month High", "Month Low",
+        "52W High", "52W High Date",
+        "52W Low", "52W Low Date"
+    ]
 
-    master_ws = get_or_create_worksheet(spreadsheet, MASTER_TAB, rows=3500, cols=10)
+    master_ws = get_or_create_worksheet(spreadsheet, MASTER_TAB, rows=3500, cols=15)
     master_ws.clear()
     master_ws.update("B2", [[f"Last Updated: {ist_now_str} IST", f"Total Stocks: {len(rows)}"]])
     master_ws.update("B5", [headers] + rows, value_input_option="USER_ENTERED")
@@ -239,8 +279,8 @@ def main():
     last_row = 5 + len(rows)
     if len(rows) > 0:
         num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
-        master_ws.format(f"C6:D{last_row}", num_fmt)
-        master_ws.format(f"F6:F{last_row}", num_fmt)
+        master_ws.format(f"C6:H{last_row}", num_fmt)
+        master_ws.format(f"J6:J{last_row}", num_fmt)
 
     print(f"Updated {MASTER_TAB} from cell B5 with {len(rows)} stocks.")
 
