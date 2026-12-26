@@ -447,7 +447,7 @@ def main():
 
             recovery_rows.append([
                 fno_tag, sym, ltp, l52, l52_date, low_days_ago,
-                h52, rec_rs, rec_pct, dist_high_pct, status
+                h52, h52_date, rec_rs, rec_pct, dist_high_pct, status
             ])
 
             if h52 > 0 and dist_high_pct <= 3.0:
@@ -462,6 +462,7 @@ def main():
     summary_header = [["Updated (IST)", "Total Stocks", "New 52W High", "New 52W Low", "Strong Recovery (>20%)", "Near 52W High (<=3%)"]]
     summary_values = [[ist_now_str, len(rows), new_52w_high_cnt, new_52w_low_cnt, strong_rec_cnt, len(breakout_rows)]]
 
+    # 1. Master_Data અપડેટ
     rows.sort(key=lambda x: (-parse_dmy(x[10]).toordinal(), x[1]))
     master_headers = [
         "FNO", "Symbol", "LTP",
@@ -479,14 +480,15 @@ def main():
         master_ws.format(f"D6:I{lr}", num_fmt)
         master_ws.format(f"K6:K{lr}", num_fmt)
         master_ws.format(f"M6:M{lr}", int_fmt)
-        apply_sheet_formatting(spreadsheet, master_ws, lr, None)
+        apply_sheet_formatting(spreadsheet, master_ws, lr, None, 13)
 
-    recovery_rows.sort(key=lambda x: (-x[8], x[1]))
+    # 2. Low_To_Recovery અપડેટ (52W High Date સાથે)
+    recovery_rows.sort(key=lambda x: (-x[9], x[1]))
     rec_headers = [
         "FNO", "Symbol", "LTP", "52W Low", "52W Low Date", "Low Days Ago",
-        "52W High", "Recovery Rs.", "Recovery %", "From 52W High %", "Status"
+        "52W High", "52W High Date", "Recovery Rs.", "Recovery %", "From 52W High %", "Status"
     ]
-    rec_ws = get_or_create_worksheet(spreadsheet, RECOVERY_TAB, rows=3500, cols=14)
+    rec_ws = get_or_create_worksheet(spreadsheet, RECOVERY_TAB, rows=3500, cols=15)
     rec_ws.clear()
     rec_ws.update("B2", summary_header + summary_values)
     rec_ws.update("B5", [rec_headers] + recovery_rows, value_input_option="USER_ENTERED")
@@ -494,9 +496,11 @@ def main():
         rr = 5 + len(recovery_rows)
         rec_ws.format(f"D6:E{rr}", num_fmt)
         rec_ws.format(f"G6:G{rr}", int_fmt)
-        rec_ws.format(f"H6:K{rr}", num_fmt)
-        apply_sheet_formatting(spreadsheet, rec_ws, rr, 11)
+        rec_ws.format(f"H6:H{rr}", num_fmt)
+        rec_ws.format(f"J6:L{rr}", num_fmt)
+        apply_sheet_formatting(spreadsheet, rec_ws, rr, 12, 13)
 
+    # 3. Near_52W_High બ્રેકઆઉટ ટેબ અપડેટ
     breakout_rows.sort(key=lambda x: (x[6], -x[3], x[1]))
     bo_headers = [
         "FNO", "Symbol", "LTP", "Day Chg %", "52W High", "52W High Date",
@@ -510,9 +514,10 @@ def main():
         br = 5 + len(breakout_rows)
         bo_ws.format(f"D6:F{br}", num_fmt)
         bo_ws.format(f"H6:J{br}", num_fmt)
-        apply_sheet_formatting(spreadsheet, bo_ws, br, 10)
+        apply_sheet_formatting(spreadsheet, bo_ws, br, 10, 11)
 
     print(f"Updated Master ({len(rows)}), Recovery ({len(recovery_rows)}), Near_52W_High ({len(breakout_rows)}).")
 
 if __name__ == "__main__":
     main()
+
