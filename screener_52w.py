@@ -47,9 +47,16 @@ def get_gspread_client():
     creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_json, scope)
     return gspread.authorize(creds)
 
-def get_upstox_token(client):
-    sheet = client.open(TOKEN_SHEET_NAME).worksheet(TOKEN_TAB_NAME)
-    return sheet.acell(TOKEN_CELL).value.strip()
+def get_gspread_client():
+    creds_json = json.loads(os.environ["GCP_CREDENTIALS"])
+    scope = [
+        "https://google.com",
+        "https://googleapis.com",
+        "https://googleapis.com",
+        "https://googleapis.com"
+    ]
+    creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_json, scope)
+    return gspread.authorize(creds)
 
 def fetch_nse_instruments():
     url = "https://upstox.com"
