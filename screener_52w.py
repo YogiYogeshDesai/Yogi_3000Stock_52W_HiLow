@@ -6,7 +6,6 @@ import time
 import requests
 import pandas as pd
 import gspread
-from oauth2client.service_account import ServiceAccountCredentials
 import datetime as dt
 import pytz
 
@@ -38,21 +37,14 @@ def is_market_open():
 
 def get_gspread_client():
     creds_json = json.loads(os.environ["GCP_CREDENTIALS"])
-    scope = [
-        "".join(["https://", "https://google.com", "/feeds"]),
-        "".join(["https://", "https://googleapis.com", "/auth/spreadsheets"]),
-        "".join(["https://", "https://googleapis.com", "/auth/drive.file"]),
-        "".join(["https://", "https://googleapis.com", "/auth/drive"])
-    ]
-    creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_json, scope)
-    return gspread.authorize(creds)
+    return gspread.service_account_from_dict(creds_json)
 
 def get_upstox_token(client):
     sheet = client.open(TOKEN_SHEET_NAME).worksheet(TOKEN_TAB_NAME)
     return sheet.acell(TOKEN_CELL).value.strip()
 
 def fetch_nse_instruments():
-    url = "".join(["https://", "https://upstox.com", "/market-quote/instruments/exchange/NSE.json.gz"])
+    url = "https://upstox.com"
     res = requests.get(url, timeout=30)
     with gzip.GzipFile(fileobj=io.BytesIO(res.content)) as f:
         data = json.loads(f.read().decode("utf-8"))
@@ -63,7 +55,7 @@ def fetch_nse_instruments():
     return eq_df[["instrument_key", "trading_symbol", "name", "FNO"]]
 
 def fetch_market_quotes(token, instrument_keys):
-    base_url = "".join(["https://", "https://upstox.com", "/v2/market-quote/quotes"])
+    base_url = "https://upstox.com"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     all_quotes = {}
     batch_size = 450
