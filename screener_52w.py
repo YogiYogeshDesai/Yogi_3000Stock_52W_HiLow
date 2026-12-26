@@ -64,13 +64,11 @@ def fetch_nse_instruments():
     return eq_df[["instrument_key", "trading_symbol"]]
 
 def format_candle_date(ts_str):
-    # "2026-07-16T00:00:00+05:30" -> "16/07/26"
     try:
         d = dt.datetime.strptime(ts_str[:10], "%Y-%m-%d")
         return d.strftime("%d/%m/%y")
     except Exception:
         return ts_str[:10]
-
 def fetch_single_history(token, inst_key, symbol, from_date, to_date):
     host = "api" + "." + "upstox" + "." + "com"
     encoded_key = urllib.parse.quote(inst_key, safe="")
@@ -81,7 +79,7 @@ def fetch_single_history(token, inst_key, symbol, from_date, to_date):
         "User-Agent": "Mozilla/5.0"
     }
 
-        err_msg = "max_retries"
+    err_msg = "max_retries"
     for attempt in range(2):
         try:
             r = requests.get(url, headers=headers, timeout=15)
@@ -133,7 +131,6 @@ def get_or_update_52w_ref(spreadsheet, token, eq_df):
     to_date = today_str
     from_date = (now_ist - dt.timedelta(days=366)).strftime("%Y-%m-%d")
 
-    # પહેલા 1 સ્ટોક (ABB અથવા પહેલો સ્ટોક) ટેસ્ટ કરીને લોગમાં પ્રિન્ટ કરો
     test_row = eq_df[eq_df["trading_symbol"] == "ABB"].iloc[0] if "ABB" in eq_df["trading_symbol"].values else eq_df.iloc[0]
     t_sym, t_stats, t_status = fetch_single_history(token, test_row["instrument_key"], test_row["trading_symbol"], from_date, to_date)
     print(f"Sample History Check ({t_sym} | {test_row['instrument_key']}): status={t_status}, data={t_stats}")
@@ -164,7 +161,6 @@ def get_or_update_52w_ref(spreadsheet, token, eq_df):
         ref_ws.update("A2", [ref_headers] + ref_rows)
         print(f"Saved {len(ref_rows)} symbols into {REF_52W_TAB}.")
     return ref_map
-
 def fetch_market_quotes(token, instrument_keys):
     host = "api" + "." + "upstox" + "." + "com"
     path = "/v2/market-quote/quotes"
