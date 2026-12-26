@@ -216,6 +216,8 @@ def main():
     today_date_label = now_ist.strftime("%d/%m/%y")
 
     rows = []
+    recovery_rows = []
+
     for _, row in eq_df.iterrows():
         sym = row["trading_symbol"]
         q = quotes.get(f"NSE_EQ:{sym}") or quotes.get(row["instrument_key"])
@@ -261,9 +263,24 @@ def main():
             l52, l52_date
         ])
 
-    def parse_low_date(row):
-        # row[9] એ "52W Low Date" (DD/MM/YY) છે
-        d_str = row[9]
+        # Low_To_Recovery માટે ગણતરી (જ્યાં 52W Low > 0 હોય)
+        if l52 > 0:
+            rec_pct = round(((ltp - l52) / l52) * 100, 2)
+            dist_high_pct = round(((h52 - ltp) / h52) * 100, 2) if h52 > 0 else 0.0
+            if rec_pct <= 5.0:
+                status = "Near 52W Low"
+            elif rec_pct >= 20.0:
+                status = "Strong Recovery"
+            else:
+                status = "Recovering"
+
+            recovery_rows.append([
+                sym, ltp, l52, l52_date, h52, rec_pct, dist_high_pct, status
+            ])
+
+    # 1. Master_Data સોર્ટિંગ: સૌથી તાજેતરની 52W Low Date ઉપર રહેશે
+    def parse_low_date(r):
+        d_str = r[9]
         if not d_str:
             return dt.datetime.min
         try:
@@ -271,9 +288,7 @@ def main():
         except Exception:
             return dt.datetime.min
 
-    # સૌથી તાજેતરની 52W Low Date ઉપર રહેશે (અને સરખી તારીખ હોય તો Symbol મુજબ A-Z)
     rows.sort(key=lambda x: (-parse_low_date(x).toordinal(), x[0]))
-
 
     headers = [
         "Symbol", "LTP",
@@ -294,7 +309,25 @@ def main():
         master_ws.format(f"C6:H{last_row}", num_fmt)
         master_ws.format(f"J6:J{last_row}", num_fmt)
 
-    print(f"Updated {MASTER_TAB} from cell B5 with {len(rows)} stocks.")
+    # 2. Low_To_Recovery ટેબ અપડેટ કરો (સૌથી વધુ Recovery % ઉપર રહેશે)
+    recovery_rows.sort(key=lambda x: (-x[5], x[0]))
+    rec_headers = [
+        "Symbol", "LTP", "52W Low", "52W Low Date",
+        "52W High", "Recovery %", "From 52W High %", "Status"
+    ]
+
+    rec_ws = get_or_create_worksheet(spreadsheet, "Low_To_Recovery", rows=3500, cols=12)
+    rec_ws.clear()
+    rec_ws.update("B2", [[f"Last Updated: {ist_now_str} IST", f"Total Stocks: {len(recovery_rows)}"]])
+    rec_ws.update("B5", [rec_headers] + recovery_rows, value_input_option="USER_ENTERED")
+
+    rec_last_row = 5 + len(recovery_rows)
+    if len(recovery_rows) > 0:
+        num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
+        rec_ws.format(f"C6:D{rec_last_row}", num_fmt)
+        rec_ws.format(f"F6:H{rec_last_row}", num_fmt)
+
+    print(f"Updated {MASTER_TAB} ({len(rows)}) & Low_To_Recovery ({len(recovery_rows)}) from B5.")
 
 if __name__ == "__main__":
     main()
