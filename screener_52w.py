@@ -64,7 +64,7 @@ def fetch_nse_instruments():
     df = pd.DataFrame(data)
     eq_df = df[(df["segment"] == "NSE_EQ") & (df["instrument_type"] == "EQ")].copy()
     fno_symbols = set(df[df["segment"] == "NSE_FO"]["underlying_symbol"].dropna().unique())
-    eq_df["FNO"] = eq_df["trading_symbol"].apply(lambda x: "FNO" if x in fno_symbols else "CASH")
+    eq_df["FNO"] = eq_df["trading_symbol"].apply(lambda x: "FNO" if x in fno_symbols else "")
     return eq_df[["instrument_key", "trading_symbol", "FNO"]]
 
 def format_candle_date(ts_str):
@@ -202,7 +202,7 @@ def calc_days_ago(date_str, today_date):
         return ""
     try:
         d = dt.datetime.strptime(date_str, "%d/%m/%y").date()
-        return max(0, (today_date - d).days)
+        return int(max(0, (today_date - d).days))
     except Exception:
         return ""
 
@@ -213,6 +213,66 @@ def parse_dmy(date_str):
         return dt.datetime.strptime(date_str, "%d/%m/%y")
     except Exception:
         return dt.datetime.min
+
+def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
+    sheet_id = ws.id
+    # જૂના કન્ડિશનલ ફોર્મેટિંગ રૂલ્સ સાફ કરો અને નવા ઉમેરો
+    meta = spreadsheet.fetch_sheet_metadata()
+    requests_body = []
+    for s in meta.get("sheets", []):
+        if s["properties"]["sheetId"] == sheet_id:
+            existing_rules = s.get("conditionalFormats", [])
+            for idx in range(len(existing_rules) - 1, -1, -1):
+                requests_body.append({
+                    "deleteConditionalFormatRule": {"sheetId": sheet_id, "index": idx}
+                })
+
+    def add_text_rule(col_start, col_end, text_val, bg_rgb, fg_rgb, bold=True):
+        requests_body.append({
+            "addConditionalFormatRule": {
+                "rule": {
+                    "ranges": [{
+                        "sheetId": sheet_id,
+                        "startRowIndex": 5,
+                        "endRowIndex": last_row,
+                        "startColumnIndex": col_start,
+                        "endColumnIndex": col_end
+                    }],
+                    "booleanRule": {
+                        "condition": {
+                            "type": "TEXT_EQ",
+                            "values": [{"userEnteredValue": text_val}]
+                        },
+                        "format": {
+                            "backgroundColor": bg_rgb,
+                            "textFormat": {"foregroundColor": fg_rgb, "bold": bold}
+                        }
+                    }
+                },
+                "index": 0
+            }
+        })
+
+    # 1. FNO માટે આછો વાદળી બેકગ્રાઉન્ડ (Column B -> index 1)
+    add_text_rule(1, 2, "FNO", {"red": 0.85, "green": 0.92, "blue": 0.99}, {"red": 0.05, "green": 0.25, "blue": 0.55})
+
+    # 2. Status કોલમ માટે કલર રૂલ્સ
+    if status_col_idx is not None:
+        green_bg = {"red": 0.85, "green": 0.92, "blue": 0.83}
+        green_fg = {"red": 0.10, "green": 0.42, "blue": 0.15}
+        yellow_bg = {"red": 1.0, "green": 0.95, "blue": 0.80}
+        yellow_fg = {"red": 0.55, "green": 0.38, "blue": 0.0}
+        red_bg = {"red": 0.96, "green": 0.80, "blue": 0.80}
+        red_fg = {"red": 0.65, "green": 0.10, "blue": 0.10}
+
+        add_text_rule(status_col_idx, status_col_idx + 1, "Strong Recovery", green_bg, green_fg)
+        add_text_rule(status_col_idx, status_col_idx + 1, "NEW 52W HIGH", green_bg, green_fg)
+        add_text_rule(status_col_idx, status_col_idx + 1, "Recovering", yellow_bg, yellow_fg, bold=False)
+        add_text_rule(status_col_idx, status_col_idx + 1, "Within 3% of High", yellow_bg, yellow_fg, bold=False)
+        add_text_rule(status_col_idx, status_col_idx + 1, "Near 52W Low", red_bg, red_fg)
+
+    if requests_body:
+        spreadsheet.batch_update({"requests": requests_body})
 
 def main():
     if not is_market_open():
@@ -243,7 +303,7 @@ def main():
 
     for _, row in eq_df.iterrows():
         sym = row["trading_symbol"]
-        fno_tag = row["FNO"]
+        fno_tag = row["FNO"]  # FNO અથવા "" (Blank)
         q = quotes.get(f"NSE_EQ:{sym}") or quotes.get(row["instrument_key"])
         if not q:
             continue
@@ -297,7 +357,6 @@ def main():
             l52, l52_date, low_days_ago
         ])
 
-        # Low_To_Recovery & Near_52W_High ગણતરી
         if l52 > 0:
             rec_rs = round(ltp - l52, 2)
             rec_pct = round(((ltp - l52) / l52) * 100, 2)
@@ -316,7 +375,6 @@ def main():
                 h52, rec_rs, rec_pct, dist_high_pct, status
             ])
 
-            # 52W High થી 3% ની અંદર રહેલા બ્રેકઆઉટ સ્ટોક્સ
             if h52 > 0 and dist_high_pct <= 3.0:
                 bo_status = "NEW 52W HIGH" if h52_date == today_date_label else "Within 3% of High"
                 breakout_rows.append([
@@ -325,10 +383,11 @@ def main():
                 ])
 
     num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
+    int_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0"}}
     summary_header = [["Updated (IST)", "Total Stocks", "New 52W High", "New 52W Low", "Strong Recovery (>20%)", "Near 52W High (<=3%)"]]
     summary_values = [[ist_now_str, len(rows), new_52w_high_cnt, new_52w_low_cnt, strong_rec_cnt, len(breakout_rows)]]
 
-    # 1. Master_Data અપડેટ (તાજેતરની 52W Low Date ઉપર)
+    # 1. Master_Data અપડેટ
     rows.sort(key=lambda x: (-parse_dmy(x[10]).toordinal(), x[1]))
     master_headers = [
         "FNO", "Symbol", "LTP",
@@ -345,8 +404,10 @@ def main():
         lr = 5 + len(rows)
         master_ws.format(f"D6:I{lr}", num_fmt)
         master_ws.format(f"K6:K{lr}", num_fmt)
+        master_ws.format(f"M6:M{lr}", int_fmt)
+        apply_sheet_formatting(spreadsheet, master_ws, lr, None)
 
-    # 2. Low_To_Recovery અપડેટ (સૌથી વધુ Recovery % ઉપર)
+    # 2. Low_To_Recovery અપડેટ
     recovery_rows.sort(key=lambda x: (-x[8], x[1]))
     rec_headers = [
         "FNO", "Symbol", "LTP", "52W Low", "52W Low Date", "Low Days Ago",
@@ -359,9 +420,11 @@ def main():
     if recovery_rows:
         rr = 5 + len(recovery_rows)
         rec_ws.format(f"D6:E{rr}", num_fmt)
+        rec_ws.format(f"G6:G{rr}", int_fmt)
         rec_ws.format(f"H6:K{rr}", num_fmt)
+        apply_sheet_formatting(spreadsheet, rec_ws, rr, 11)
 
-    # 3. Near_52W_High બ્રેકઆઉટ ટેબ અપડેટ (52W High થી સૌથી નજીકના સ્ટોક્સ ઉપર)
+    # 3. Near_52W_High બ્રેકઆઉટ ટેબ અપડેટ
     breakout_rows.sort(key=lambda x: (x[6], -x[3], x[1]))
     bo_headers = [
         "FNO", "Symbol", "LTP", "Day Chg %", "52W High", "52W High Date",
@@ -371,12 +434,11 @@ def main():
     bo_ws.clear()
     bo_ws.update("B2", summary_header + summary_values)
     bo_ws.update("B5", [bo_headers] + breakout_rows, value_input_option="USER_ENTERED")
-    if breakout_rows:
-        br = 5 + len(breakout_rows)
-        bo_ws.format(f"D6:F{br}", num_fmt)
-        bo_ws.format(f"H6:J{br}", num_fmt)
-
+if breakout_rows:
+    br = 5 + len(breakout_rows)
+    bo_ws.format(f"D6:F{br}", num_fmt)
+    bo_ws.format(f"H6:J{br}", num_fmt)
+    apply_sheet_formatting(spreadsheet, bo_ws, br, 10)
     print(f"Updated Master ({len(rows)}), Recovery ({len(recovery_rows)}), Near_52W_High ({len(breakout_rows)}).")
-
-if __name__ == "__main__":
+if name == "main":
     main()
