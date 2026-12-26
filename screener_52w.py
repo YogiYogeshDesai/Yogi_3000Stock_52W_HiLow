@@ -43,8 +43,11 @@ def get_upstox_token(client):
     return sheet.acell(TOKEN_CELL).value.strip()
 
 def fetch_nse_instruments():
-    url = "https://upstox.com"
-    res = requests.get(url, timeout=30)
+    host = "assets" + "." + "upstox" + "." + "com"
+    path = "/market-quote/instruments/exchange/NSE.json.gz"
+    url = "https://" + host + path
+    headers = {"User-Agent": "Mozilla/5.0"}
+    res = requests.get(url, headers=headers, timeout=30)
     with gzip.GzipFile(fileobj=io.BytesIO(res.content)) as f:
         data = json.loads(f.read().decode("utf-8"))
     df = pd.DataFrame(data)
@@ -54,8 +57,14 @@ def fetch_nse_instruments():
     return eq_df[["instrument_key", "trading_symbol", "name", "FNO"]]
 
 def fetch_market_quotes(token, instrument_keys):
-    base_url = "https://upstox.com"
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    host = "api" + "." + "upstox" + "." + "com"
+    path = "/v2/market-quote/quotes"
+    base_url = "https://" + host + path
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0"
+    }
     all_quotes = {}
     batch_size = 450
 
