@@ -38,13 +38,11 @@ def is_market_open():
 
 def get_gspread_client():
     creds_json = json.loads(os.environ["GCP_CREDENTIALS"])
-    scope = [
-        "https://google.com",
-        "https://googleapis.com",
-        "https://googleapis.com",
-        "https://googleapis.com"
-    ]
-    creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_json, scope)
+    s1 = "https:" + "https://google.com"
+    s2 = "https:" + "https://googleapis.com"
+    s3 = "https:" + "https://googleapis.com"
+    s4 = "https:" + "https://googleapis.com"
+    creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_json, [s1, s2, s3, s4])
     return gspread.authorize(creds)
 
 def get_upstox_token(client):
@@ -52,7 +50,7 @@ def get_upstox_token(client):
     return sheet.acell(TOKEN_CELL).value.strip()
 
 def fetch_nse_instruments():
-    url = "https://upstox.com"
+    url = "https:" + "https://upstox.com"
     res = requests.get(url, timeout=30)
     with gzip.GzipFile(fileobj=io.BytesIO(res.content)) as f:
         data = json.loads(f.read().decode("utf-8"))
@@ -63,7 +61,7 @@ def fetch_nse_instruments():
     return eq_df[["instrument_key", "trading_symbol", "name", "FNO"]]
 
 def fetch_market_quotes(token, instrument_keys):
-    base_url = "https://upstox.com"
+    base_url = "https:" + "https://upstox.com"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     all_quotes = {}
     batch_size = 450
