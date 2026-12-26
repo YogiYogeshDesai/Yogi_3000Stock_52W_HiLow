@@ -18,6 +18,8 @@ TOKEN_CELL = "B1"
 
 NEW_SHEET_NAME = "Upstox_3000Stock_52weekhi/low"
 MASTER_TAB = "Master_Data"
+RECOVERY_TAB = "Low_To_Recovery"
+HIGH_BREAKOUT_TAB = "Near_52W_High"
 REF_52W_TAB = "52W_Ref"
 
 # માર્કેટ ટાઈમ (9:15 AM થી 3:35 PM IST) માટે False રાખ્યું છે
@@ -45,7 +47,7 @@ def get_upstox_token(client):
     sheet = client.open(TOKEN_SHEET_NAME).worksheet(TOKEN_TAB_NAME)
     return sheet.acell(TOKEN_CELL).value.strip()
 
-def get_or_create_worksheet(spreadsheet, title, rows=3500, cols=15):
+def get_or_create_worksheet(spreadsheet, title, rows=3500, cols=16):
     try:
         return spreadsheet.worksheet(title)
     except gspread.WorksheetNotFound:
@@ -61,7 +63,9 @@ def fetch_nse_instruments():
         data = json.loads(f.read().decode("utf-8"))
     df = pd.DataFrame(data)
     eq_df = df[(df["segment"] == "NSE_EQ") & (df["instrument_type"] == "EQ")].copy()
-    return eq_df[["instrument_key", "trading_symbol"]]
+    fno_symbols = set(df[df["segment"] == "NSE_FO"]["underlying_symbol"].dropna().unique())
+    eq_df["FNO"] = eq_df["trading_symbol"].apply(lambda x: "FNO" if x in fno_symbols else "CASH")
+    return eq_df[["instrument_key", "trading_symbol", "FNO"]]
 
 def format_candle_date(ts_str):
     try:
@@ -93,22 +97,18 @@ def fetch_single_history(token, inst_key, symbol, from_date, to_date, week_cutof
                     if not valid:
                         return symbol, None
 
-                    # 52W High & Date
                     max_52w_c = max(valid, key=lambda c: c[2])
                     h52 = round(float(max_52w_c[2]), 2)
                     h52_date = format_candle_date(max_52w_c[0])
 
-                    # 52W Low & Date
                     min_52w_c = min(valid, key=lambda c: c[3])
                     l52 = round(float(min_52w_c[3]), 2)
                     l52_date = format_candle_date(min_52w_c[0])
 
-                    # Month High/Low (છેલ્લા 30 દિવસ)
                     month_c = [c for c in valid if c[0][:10] >= month_cutoff] or valid[:22]
                     m_high = round(float(max(c[2] for c in month_c)), 2)
                     m_low = round(float(min(c[3] for c in month_c)), 2)
 
-                    # Week High/Low (છેલ્લા 7 દિવસ)
                     week_c = [c for c in valid if c[0][:10] >= week_cutoff] or valid[:5]
                     w_high = round(float(max(c[2] for c in week_c)), 2)
                     w_low = round(float(min(c[3] for c in week_c)), 2)
@@ -197,6 +197,23 @@ def fetch_market_quotes(token, instrument_keys):
         time.sleep(0.3)
     return all_quotes
 
+def calc_days_ago(date_str, today_date):
+    if not date_str:
+        return ""
+    try:
+        d = dt.datetime.strptime(date_str, "%d/%m/%y").date()
+        return max(0, (today_date - d).days)
+    except Exception:
+        return ""
+
+def parse_dmy(date_str):
+    if not date_str:
+        return dt.datetime.min
+    try:
+        return dt.datetime.strptime(date_str, "%d/%m/%y")
+    except Exception:
+        return dt.datetime.min
+
 def main():
     if not is_market_open():
         print("Market closed (outside 9:15 AM - 3:35 PM IST). Skipping update.")
@@ -212,25 +229,35 @@ def main():
 
     ist = pytz.timezone("Asia/Kolkata")
     now_ist = dt.datetime.now(ist)
+    today_date = now_ist.date()
     ist_now_str = now_ist.strftime("%d/%m/%y %H:%M:%S")
     today_date_label = now_ist.strftime("%d/%m/%y")
 
     rows = []
     recovery_rows = []
+    breakout_rows = []
+
+    new_52w_high_cnt = 0
+    new_52w_low_cnt = 0
+    strong_rec_cnt = 0
 
     for _, row in eq_df.iterrows():
         sym = row["trading_symbol"]
+        fno_tag = row["FNO"]
         q = quotes.get(f"NSE_EQ:{sym}") or quotes.get(row["instrument_key"])
         if not q:
             continue
 
         ohlc = q.get("ohlc") or {}
         ltp = round(float(q.get("last_price") or 0), 2)
+        prev_close = round(float(ohlc.get("close") or 0), 2)
         high_p = round(float(ohlc.get("high") or 0), 2)
         low_p = round(float(ohlc.get("low") or 0), 2)
 
         if ltp <= 0:
             continue
+
+        chg_pct = round(((ltp - prev_close) / prev_close) * 100, 2) if prev_close > 0 else 0.0
 
         stats = ref_map.get(sym)
         if stats:
@@ -239,14 +266,14 @@ def main():
             if high_p > 0:
                 w_high = round(max(w_high, high_p), 2)
                 m_high = round(max(m_high, high_p), 2)
-                if high_p > h52:
+                if high_p >= h52:
                     h52 = high_p
                     h52_date = today_date_label
 
             if low_p > 0:
                 w_low = round(min(w_low, low_p), 2)
                 m_low = round(min(m_low, low_p), 2)
-                if low_p < l52:
+                if low_p <= l52:
                     l52 = low_p
                     l52_date = today_date_label
         else:
@@ -255,80 +282,101 @@ def main():
             h52, h52_date = high_p, ""
             l52, l52_date = low_p, ""
 
+        low_days_ago = calc_days_ago(l52_date, today_date)
+
+        if h52_date == today_date_label and h52 > 0:
+            new_52w_high_cnt += 1
+        if l52_date == today_date_label and l52 > 0:
+            new_52w_low_cnt += 1
+
         rows.append([
-            sym, ltp,
+            fno_tag, sym, ltp,
             w_high, w_low,
             m_high, m_low,
             h52, h52_date,
-            l52, l52_date
+            l52, l52_date, low_days_ago
         ])
 
-        # Low_To_Recovery માટે ગણતરી (Recovery Rs. અને Recovery % બંને સાથે)
+        # Low_To_Recovery & Near_52W_High ગણતરી
         if l52 > 0:
             rec_rs = round(ltp - l52, 2)
             rec_pct = round(((ltp - l52) / l52) * 100, 2)
-            dist_high_pct = round(((h52 - ltp) / h52) * 100, 2) if h52 > 0 else 0.0
+            dist_high_pct = round(((h52 - ltp) / h52) * 100, 2) if h52 > 0 else 999.0
+
             if rec_pct <= 5.0:
                 status = "Near 52W Low"
             elif rec_pct >= 20.0:
                 status = "Strong Recovery"
+                strong_rec_cnt += 1
             else:
                 status = "Recovering"
 
             recovery_rows.append([
-                sym, ltp, l52, l52_date, h52, rec_rs, rec_pct, dist_high_pct, status
+                fno_tag, sym, ltp, l52, l52_date, low_days_ago,
+                h52, rec_rs, rec_pct, dist_high_pct, status
             ])
 
-    # 1. Master_Data સોર્ટિંગ: સૌથી તાજેતરની 52W Low Date ઉપર રહેશે
-    def parse_low_date(r):
-        d_str = r[9]
-        if not d_str:
-            return dt.datetime.min
-        try:
-            return dt.datetime.strptime(d_str, "%d/%m/%y")
-        except Exception:
-            return dt.datetime.min
+            # 52W High થી 3% ની અંદર રહેલા બ્રેકઆઉટ સ્ટોક્સ
+            if h52 > 0 and dist_high_pct <= 3.0:
+                bo_status = "NEW 52W HIGH" if h52_date == today_date_label else "Within 3% of High"
+                breakout_rows.append([
+                    fno_tag, sym, ltp, chg_pct, h52, h52_date,
+                    dist_high_pct, l52, rec_pct, bo_status
+                ])
 
-    rows.sort(key=lambda x: (-parse_low_date(x).toordinal(), x[0]))
+    num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
+    summary_header = [["Updated (IST)", "Total Stocks", "New 52W High", "New 52W Low", "Strong Recovery (>20%)", "Near 52W High (<=3%)"]]
+    summary_values = [[ist_now_str, len(rows), new_52w_high_cnt, new_52w_low_cnt, strong_rec_cnt, len(breakout_rows)]]
 
-    headers = [
-        "Symbol", "LTP",
+    # 1. Master_Data અપડેટ (તાજેતરની 52W Low Date ઉપર)
+    rows.sort(key=lambda x: (-parse_dmy(x[10]).toordinal(), x[1]))
+    master_headers = [
+        "FNO", "Symbol", "LTP",
         "Week High", "Week Low",
         "Month High", "Month Low",
         "52W High", "52W High Date",
-        "52W Low", "52W Low Date"
+        "52W Low", "52W Low Date", "Low Days Ago"
     ]
-
-    master_ws = get_or_create_worksheet(spreadsheet, MASTER_TAB, rows=3500, cols=15)
+    master_ws = get_or_create_worksheet(spreadsheet, MASTER_TAB, rows=3500, cols=16)
     master_ws.clear()
-    master_ws.update("B2", [[f"Last Updated: {ist_now_str} IST", f"Total Stocks: {len(rows)}"]])
-    master_ws.update("B5", [headers] + rows, value_input_option="USER_ENTERED")
+    master_ws.update("B2", summary_header + summary_values)
+    master_ws.update("B5", [master_headers] + rows, value_input_option="USER_ENTERED")
+    if rows:
+        lr = 5 + len(rows)
+        master_ws.format(f"D6:I{lr}", num_fmt)
+        master_ws.format(f"K6:K{lr}", num_fmt)
 
-    last_row = 5 + len(rows)
-    if len(rows) > 0:
-        num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
-        master_ws.format(f"C6:H{last_row}", num_fmt)
-        master_ws.format(f"J6:J{last_row}", num_fmt)
-
-    # 2. Low_To_Recovery ટેબ અપડેટ કરો (સૌથી વધુ Recovery % ઉપર રહેશે)
-    recovery_rows.sort(key=lambda x: (-x[6], x[0]))
+    # 2. Low_To_Recovery અપડેટ (સૌથી વધુ Recovery % ઉપર)
+    recovery_rows.sort(key=lambda x: (-x[8], x[1]))
     rec_headers = [
-        "Symbol", "LTP", "52W Low", "52W Low Date",
+        "FNO", "Symbol", "LTP", "52W Low", "52W Low Date", "Low Days Ago",
         "52W High", "Recovery Rs.", "Recovery %", "From 52W High %", "Status"
     ]
-
-    rec_ws = get_or_create_worksheet(spreadsheet, "Low_To_Recovery", rows=3500, cols=12)
+    rec_ws = get_or_create_worksheet(spreadsheet, RECOVERY_TAB, rows=3500, cols=14)
     rec_ws.clear()
-    rec_ws.update("B2", [[f"Last Updated: {ist_now_str} IST", f"Total Stocks: {len(recovery_rows)}"]])
+    rec_ws.update("B2", summary_header + summary_values)
     rec_ws.update("B5", [rec_headers] + recovery_rows, value_input_option="USER_ENTERED")
+    if recovery_rows:
+        rr = 5 + len(recovery_rows)
+        rec_ws.format(f"D6:E{rr}", num_fmt)
+        rec_ws.format(f"H6:K{rr}", num_fmt)
 
-    rec_last_row = 5 + len(recovery_rows)
-    if len(recovery_rows) > 0:
-        num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
-        rec_ws.format(f"C6:D{rec_last_row}", num_fmt)
-        rec_ws.format(f"F6:I{rec_last_row}", num_fmt)
+    # 3. Near_52W_High બ્રેકઆઉટ ટેબ અપડેટ (52W High થી સૌથી નજીકના સ્ટોક્સ ઉપર)
+    breakout_rows.sort(key=lambda x: (x[6], -x[3], x[1]))
+    bo_headers = [
+        "FNO", "Symbol", "LTP", "Day Chg %", "52W High", "52W High Date",
+        "From 52W High %", "52W Low", "Recovery %", "Breakout Status"
+    ]
+    bo_ws = get_or_create_worksheet(spreadsheet, HIGH_BREAKOUT_TAB, rows=1500, cols=14)
+    bo_ws.clear()
+    bo_ws.update("B2", summary_header + summary_values)
+    bo_ws.update("B5", [bo_headers] + breakout_rows, value_input_option="USER_ENTERED")
+    if breakout_rows:
+        br = 5 + len(breakout_rows)
+        bo_ws.format(f"D6:F{br}", num_fmt)
+        bo_ws.format(f"H6:J{br}", num_fmt)
 
-    print(f"Updated {MASTER_TAB} ({len(rows)}) & Low_To_Recovery ({len(recovery_rows)}) from B5.")
+    print(f"Updated Master ({len(rows)}), Recovery ({len(recovery_rows)}), Near_52W_High ({len(breakout_rows)}).")
 
 if __name__ == "__main__":
     main()
