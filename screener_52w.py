@@ -17,7 +17,6 @@ TOKEN_TAB_NAME = "CurrentExp.Dec15"
 TOKEN_CELL = "B1"
 
 NEW_SHEET_NAME = "Upstox_3000Stock_52weekhi/low"
-DASHBOARD_TAB = "Dashboard"
 MASTER_TAB = "Master_Data"
 REF_52W_TAB = "52W_Ref"
 
@@ -46,7 +45,7 @@ def get_upstox_token(client):
     sheet = client.open(TOKEN_SHEET_NAME).worksheet(TOKEN_TAB_NAME)
     return sheet.acell(TOKEN_CELL).value.strip()
 
-def get_or_create_worksheet(spreadsheet, title, rows=3500, cols=20):
+def get_or_create_worksheet(spreadsheet, title, rows=3500, cols=15):
     try:
         return spreadsheet.worksheet(title)
     except gspread.WorksheetNotFound:
@@ -62,11 +61,17 @@ def fetch_nse_instruments():
         data = json.loads(f.read().decode("utf-8"))
     df = pd.DataFrame(data)
     eq_df = df[(df["segment"] == "NSE_EQ") & (df["instrument_type"] == "EQ")].copy()
-    fno_symbols = set(df[df["segment"] == "NSE_FO"]["underlying_symbol"].dropna().unique())
-    eq_df["FNO"] = eq_df["trading_symbol"].apply(lambda x: "FNO" if x in fno_symbols else "CASH")
-    return eq_df[["instrument_key", "trading_symbol", "name", "FNO"]]
+    return eq_df[["instrument_key", "trading_symbol"]]
 
-def fetch_single_52w(token, inst_key, symbol, from_date, to_date):
+def format_candle_date(ts_str):
+    # Upstox timestamp e.g. "2026-05-14T00:00:00+05:30" -> "14-May-2026"
+    try:
+        d = dt.datetime.strptime(ts_str[:10], "%Y-%m-%d")
+        return d.strftime("%d-%b-%Y")
+    except Exception:
+        return ts_str[:10]
+
+def fetch_single_history(token, inst_key, symbol, from_date, to_date, week_cutoff, month_cutoff):
     host = "api" + "." + "upstox" + "." + "com"
     encoded_key = urllib.parse.quote(inst_key, safe="")
     url = f"https://{host}/v2/historical-candle/{encoded_key}/day/{to_date}/{from_date}"
@@ -80,56 +85,88 @@ def fetch_single_52w(token, inst_key, symbol, from_date, to_date):
         if r.status_code == 200:
             candles = r.json().get("data", {}).get("candles", [])
             if candles:
-                # candle format: [timestamp, open, high, low, close, volume, oi]
-                highs = [c[2] for c in candles if c[2] is not None and c[2] > 0]
-                lows = [c[3] for c in candles if c[3] is not None and c[3] > 0]
-                if highs and lows:
-                    return symbol, round(max(highs), 2), round(min(lows), 2)
+                # candle: [timestamp, open, high, low, close, volume, oi]
+                valid = [c for c in candles if c[2] is not None and c[3] is not None and c[2] > 0 and c[3] > 0]
+                if not valid:
+                    return symbol, None
+
+                # 52W High & Date
+                max_52w_c = max(valid, key=lambda c: c[2])
+                h52 = round(max_52w_c[2], 2)
+                h52_date = format_candle_date(max_52w_c[0])
+
+                # 52W Low & Date
+                min_52w_c = min(valid, key=lambda c: c[3])
+                l52 = round(min_52w_c[3], 2)
+                l52_date = format_candle_date(min_52w_c[0])
+
+                # Month High/Low (છેલ્લા 30 દિવસ)
+                month_c = [c for c in valid if c[0][:10] >= month_cutoff] or valid[:22]
+                m_high = round(max(c[2] for c in month_c), 2)
+                m_low = round(min(c[3] for c in month_c), 2)
+
+                # Week High/Low (છેલ્લા 7 દિવસ)
+                week_c = [c for c in valid if c[0][:10] >= week_cutoff] or valid[:5]
+                w_high = round(max(c[2] for c in week_c), 2)
+                w_low = round(min(c[3] for c in week_c), 2)
+
+                return symbol, [w_high, w_low, m_high, m_low, h52, h52_date, l52, l52_date]
     except Exception:
         pass
-    return symbol, 0, 0
+    return symbol, None
 
 def get_or_update_52w_ref(spreadsheet, token, eq_df):
-    ref_ws = get_or_create_worksheet(spreadsheet, REF_52W_TAB, rows=3500, cols=5)
+    ref_ws = get_or_create_worksheet(spreadsheet, REF_52W_TAB, rows=3500, cols=12)
     ist = pytz.timezone("Asia/Kolkata")
-    today_str = dt.datetime.now(ist).strftime("%Y-%m-%d")
+    now_ist = dt.datetime.now(ist)
+    today_str = now_ist.strftime("%Y-%m-%d")
 
     existing_vals = ref_ws.get_all_values()
-    # જો 52W_Ref ટેબમાં આજની તારીખનો ડેટા પહેલેથી જ સેવ હોય, તો ફરી API કોલ નહીં કરે
     if len(existing_vals) > 10 and existing_vals[0][0] == f"REF_DATE:{today_str}":
         ref_map = {}
         for r in existing_vals[2:]:
-            if len(r) >= 3 and r[0]:
+            if len(r) >= 9 and r[0]:
                 try:
-                    ref_map[r[0]] = (float(r[1]), float(r[2]))
+                    ref_map[r[0]] = [
+                        float(r[1]), float(r[2]),
+                        float(r[3]), float(r[4]),
+                        float(r[5]), r[6],
+                        float(r[7]), r[8]
+                    ]
                 except ValueError:
                     continue
         if len(ref_map) > 500:
-            print(f"Loaded {len(ref_map)} symbols 52W data from {REF_52W_TAB} cache.")
+            print(f"Loaded {len(ref_map)} symbols from {REF_52W_TAB} cache.")
             return ref_map
 
-    print("Fetching 1-year historical data from Upstox to build 52W_Ref...")
+    print("Fetching 1-year historical data from Upstox for Week/Month/52W High-Low...")
     to_date = today_str
-    from_date = (dt.datetime.now(ist) - dt.timedelta(days=366)).strftime("%Y-%m-%d")
+    from_date = (now_ist - dt.timedelta(days=366)).strftime("%Y-%m-%d")
+    week_cutoff = (now_ist - dt.timedelta(days=7)).strftime("%Y-%m-%d")
+    month_cutoff = (now_ist - dt.timedelta(days=30)).strftime("%Y-%m-%d")
 
     ref_rows = []
     ref_map = {}
 
     with ThreadPoolExecutor(max_workers=15) as executor:
         futures = {
-            executor.submit(fetch_single_52w, token, row["instrument_key"], row["trading_symbol"], from_date, to_date): row["trading_symbol"]
+            executor.submit(
+                fetch_single_history, token, row["instrument_key"], row["trading_symbol"],
+                from_date, to_date, week_cutoff, month_cutoff
+            ): row["trading_symbol"]
             for _, row in eq_df.iterrows()
         }
         for future in as_completed(futures):
-            sym, h52, l52 = future.result()
-            if h52 > 0 and l52 > 0:
-                ref_map[sym] = (h52, l52)
-                ref_rows.append([sym, h52, l52])
+            sym, stats = future.result()
+            if stats:
+                ref_map[sym] = stats
+                ref_rows.append([sym] + stats)
 
     ref_rows.sort(key=lambda x: x[0])
+    ref_headers = ["Symbol", "Week High", "Week Low", "Month High", "Month Low", "52W High", "52W High Date", "52W Low", "52W Low Date"]
     ref_ws.clear()
     ref_ws.update("A1", [[f"REF_DATE:{today_str}", f"Total Symbols: {len(ref_rows)}"]])
-    ref_ws.update("A2", [["Symbol", "52W_High", "52W_Low"]] + ref_rows)
+    ref_ws.update("A2", [ref_headers] + ref_rows)
     print(f"Saved {len(ref_rows)} symbols into {REF_52W_TAB}.")
     return ref_map
 
@@ -164,11 +201,16 @@ def main():
     spreadsheet = client.open(NEW_SHEET_NAME)
     eq_df = fetch_nse_instruments()
 
-    # 1. 52W High/Low રેફરન્સ ડેટા મેળવો (દિવસમાં 1 વાર Historical API થી)
+    # 1. Historical High/Low & Dates મેળવો
     ref_map = get_or_update_52w_ref(spreadsheet, token, eq_df)
 
     # 2. લાઇવ માર્કેટ ક્વોટ્સ મેળવો
     quotes = fetch_market_quotes(token, eq_df["instrument_key"].tolist())
+
+    ist = pytz.timezone("Asia/Kolkata")
+    now_ist = dt.datetime.now(ist)
+    ist_now_str = now_ist.strftime("%d-%b-%Y %H:%M:%S")
+    today_date_label = now_ist.strftime("%d-%b-%Y")
 
     rows = []
     for _, row in eq_df.iterrows():
@@ -179,63 +221,61 @@ def main():
 
         ohlc = q.get("ohlc") or {}
         ltp = q.get("last_price") or 0
-        prev_close = ohlc.get("close") or 0
-        open_p = ohlc.get("open") or 0
         high_p = ohlc.get("high") or 0
         low_p = ohlc.get("low") or 0
-        vol = q.get("volume") or 0
 
-        if ltp <= 0 or prev_close <= 0:
+        if ltp <= 0:
             continue
 
-        # 52W High/Low ને લાઇવ High/Low સાથે પણ અપડેટ રાખો
-        hist_h52, hist_l52 = ref_map.get(sym, (0, 0))
-        w52_high = max(hist_h52, high_p) if hist_h52 > 0 else high_p
-        w52_low = min(hist_l52, low_p) if (hist_l52 > 0 and low_p > 0) else (hist_l52 or low_p)
+        stats = ref_map.get(sym)
+        if stats:
+            w_high, w_low, m_high, m_low, h52, h52_date, l52, l52_date = stats
 
-        chg_pct = round(((ltp - prev_close) / prev_close) * 100, 2)
-        rec_from_low = round(((ltp - w52_low) / w52_low) * 100, 2) if w52_low > 0 else 0
-        dist_from_high = round(((w52_high - ltp) / w52_high) * 100, 2) if w52_high > 0 else 0
+            # લાઇવ High/Low થી નવો રેકોર્ડ બને તો તરત અપડેટ કરો
+            if high_p > 0:
+                w_high = max(w_high, high_p)
+                m_high = max(m_high, high_p)
+                if high_p >= h52:
+                    h52 = high_p
+                    h52_date = today_date_label
 
-        open_signal = ""
-        if open_p == low_p and open_p > 0:
-            open_signal = "OPEN=LOW"
-        elif open_p == high_p and open_p > 0:
-            open_signal = "OPEN=HIGH"
+            if low_p > 0:
+                w_low = min(w_low, low_p)
+                m_low = min(m_low, low_p)
+                if low_p <= l52:
+                    l52 = low_p
+                    l52_date = today_date_label
+        else:
+            w_high, w_low = high_p, low_p
+            m_high, m_low = high_p, low_p
+            h52, h52_date = high_p, (today_date_label if high_p > 0 else "")
+            l52, l52_date = low_p, (today_date_label if low_p > 0 else "")
 
         rows.append([
-            row["FNO"], sym, ltp, chg_pct, vol,
-            open_p, high_p, low_p, open_signal,
-            w52_high, w52_low, dist_from_high, rec_from_low
+            sym, ltp,
+            w_high, w_low,
+            m_high, m_low,
+            h52, h52_date,
+            l52, l52_date
         ])
 
+    rows.sort(key=lambda x: x[0])
+
     headers = [
-        "FNO", "Symbol", "LTP", "Change %", "Volume",
-        "Open", "High", "Low", "O=H/L Signal",
-        "52W High", "52W Low", "% From 52W High", "% Recover From 52W Low"
+        "Symbol", "LTP",
+        "Week High", "Week Low",
+        "Month High", "Month Low",
+        "52W High", "52W High Date",
+        "52W Low", "52W Low Date"
     ]
 
-    out_df = pd.DataFrame(rows, columns=headers)
-    out_df.sort_values(by="Change %", ascending=False, inplace=True)
-
-    ist_now = dt.datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%d-%b-%Y %H:%M:%S")
-
-    # 3. Master_Data ટેબ અપડેટ કરો
-    master_ws = get_or_create_worksheet(spreadsheet, MASTER_TAB)
+    # 3. Master_Data ટેબમાં B5 થી શરૂ કરીને અપડેટ કરો
+    master_ws = get_or_create_worksheet(spreadsheet, MASTER_TAB, rows=3500, cols=15)
     master_ws.clear()
-    master_ws.update("A1", [[f"Last Updated: {ist_now} IST", f"Total Stocks: {len(out_df)}"]])
-    master_ws.update("A3", [headers] + out_df.values.tolist())
+    master_ws.update("B2", [[f"Last Updated: {ist_now_str} IST", f"Total Stocks: {len(rows)}"]])
+    master_ws.update("B5", [headers] + rows)
 
-    # 4. Dashboard ટેબમાં Top 52W High નજીકના (3% ની અંદર) સ્ટોક્સ અપડેટ કરો
-    dash_ws = get_or_create_worksheet(spreadsheet, DASHBOARD_TAB, rows=500, cols=20)
-    near_52w_high = out_df[(out_df["% From 52W High"] <= 3.0) & (out_df["52W High"] > 0)].copy()
-    near_52w_high.sort_values(by="% From 52W High", ascending=True, inplace=True)
+    print(f"Updated {MASTER_TAB} from cell B5 with {len(rows)} stocks.")
 
-    dash_ws.clear()
-    dash_ws.update("A1", [[f"52W High Breakout Watch (Within 3%) | Updated: {ist_now} IST", f"Matches: {len(near_52w_high)}"]])
-    dash_ws.update("A3", [headers] + near_52w_high.values.tolist())
-
-    print(f"Updated Master_Data ({len(out_df)} stocks) & Dashboard ({len(near_52w_high)} breakout stocks).")
-
-if __name__ == "__main__":
-    main()
+if name == "main":
+main()
