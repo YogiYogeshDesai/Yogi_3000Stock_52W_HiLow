@@ -81,6 +81,7 @@ def fetch_single_history(token, inst_key, symbol, from_date, to_date):
         "User-Agent": "Mozilla/5.0"
     }
 
+        err_msg = "max_retries"
     for attempt in range(2):
         try:
             r = requests.get(url, headers=headers, timeout=15)
