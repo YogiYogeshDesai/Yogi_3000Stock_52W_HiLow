@@ -432,13 +432,14 @@ def main():
     ]
     bo_ws = get_or_create_worksheet(spreadsheet, HIGH_BREAKOUT_TAB, rows=1500, cols=14)
     bo_ws.clear()
-    bo_ws.update("B2", summary_header + summary_values)
-    bo_ws.update("B5", [bo_headers] + breakout_rows, value_input_option="USER_ENTERED")
-if breakout_rows:
-    br = 5 + len(breakout_rows)
-    bo_ws.format(f"D6:F{br}", num_fmt)
-    bo_ws.format(f"H6:J{br}", num_fmt)
-    apply_sheet_formatting(spreadsheet, bo_ws, br, 10)
+        bo_ws.update("B5", [bo_headers] + breakout_rows, value_input_option="USER_ENTERED")
+    if breakout_rows:
+        br = 5 + len(breakout_rows)
+        bo_ws.format(f"D6:F{br}", num_fmt)
+        bo_ws.format(f"H6:J{br}", num_fmt)
+        apply_sheet_formatting(spreadsheet, bo_ws, br, 10)
+
     print(f"Updated Master ({len(rows)}), Recovery ({len(recovery_rows)}), Near_52W_High ({len(breakout_rows)}).")
-if name == "main":
+
+if __name__ == "__main__":
     main()
