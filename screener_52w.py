@@ -100,15 +100,16 @@ def main():
         if not q:
             continue
 
-        ohlc = q.get("ohlc", {})
-        ltp = q.get("last_price", 0)
-        prev_close = ohlc.get("close", 0)
-        open_p = ohlc.get("open", 0)
-        high_p = ohlc.get("high", 0)
-        low_p = ohlc.get("low", 0)
-        vol = q.get("volume", 0)
-        w52_high = q.get("fifty_two_week_high", 0)
-        w52_low = q.get("fifty_two_week_low", 0)
+        ohlc = q.get("ohlc") or {}
+        ltp = q.get("last_price") or 0
+        prev_close = ohlc.get("close") or 0
+        open_p = ohlc.get("open") or 0
+        high_p = ohlc.get("high") or 0
+        low_p = ohlc.get("low") or 0
+        vol = q.get("volume") or 0
+        w52_high = q.get("fifty_two_week_high") or 0
+        w52_low = q.get("fifty_two_week_low") or 0
+
 
         if ltp <= 0 or prev_close <= 0:
             continue
