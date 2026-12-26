@@ -148,7 +148,7 @@ def get_or_update_52w_ref(spreadsheet, token, eq_df):
     ref_rows = []
     ref_map = {}
 
-    with ThreadPoolExecutor(max_workers=5) as executor:
+    with ThreadPoolExecutor(max_workers=12) as executor:
         futures = {
             executor.submit(
                 fetch_single_history, token, row["instrument_key"], row["trading_symbol"],
