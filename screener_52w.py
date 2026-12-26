@@ -79,19 +79,19 @@ def fetch_single_history(token, inst_key, symbol, from_date, to_date):
         "User-Agent": "Mozilla/5.0"
     }
 
-    err_msg = "max_retries"
-    for attempt in range(2):
+    for attempt in range(3):
         try:
+            time.sleep(0.15)
             r = requests.get(url, headers=headers, timeout=15)
             if r.status_code == 429:
-                time.sleep(0.6)
+                time.sleep(1.5 * (attempt + 1))
                 continue
             if r.status_code == 200:
                 candles = r.json().get("data", {}).get("candles", [])
                 if candles:
                     valid = [c for c in candles if c[2] is not None and c[3] is not None and c[2] > 0 and c[3] > 0]
                     if not valid:
-                        return symbol, None, "no_valid_candles"
+                        return symbol, None
 
                     max_52w_c = max(valid, key=lambda c: c[2])
                     h52 = round(float(max_52w_c[2]), 2)
@@ -101,13 +101,11 @@ def fetch_single_history(token, inst_key, symbol, from_date, to_date):
                     l52 = round(float(min_52w_c[3]), 2)
                     l52_date = format_candle_date(min_52w_c[0])
 
-                    return symbol, [h52, h52_date, l52, l52_date], "ok"
-                return symbol, None, "empty_candles"
-            return symbol, None, f"http_{r.status_code}:{r.text[:80]}"
-        except Exception as e:
-            time.sleep(0.3)
-            err_msg = str(e)
-    return symbol, None, f"err:{err_msg}"
+                    return symbol, [h52, h52_date, l52, l52_date]
+            break
+        except Exception:
+            time.sleep(0.5)
+    return symbol, None
 
 def get_or_update_52w_ref(spreadsheet, token, eq_df):
     ref_ws = get_or_create_worksheet(spreadsheet, REF_52W_TAB, rows=3500, cols=10)
@@ -116,50 +114,49 @@ def get_or_update_52w_ref(spreadsheet, token, eq_df):
     today_str = now_ist.strftime("%Y-%m-%d")
 
     existing_vals = ref_ws.get_all_values()
-    if len(existing_vals) > 10 and existing_vals[0][0] == f"REF_V4:{today_str}":
-        ref_map = {}
+    ref_map = {}
+
+    if len(existing_vals) > 2 and existing_vals[0][0] == f"REF_V5:{today_str}":
         for r in existing_vals[2:]:
             if len(r) >= 5 and r[0]:
                 try:
                     ref_map[r[0]] = [float(r[1]), r[2], float(r[3]), r[4]]
                 except ValueError:
                     continue
-        if len(ref_map) > 1500:
-            print(f"Loaded {len(ref_map)} symbols from {REF_52W_TAB} cache.")
-            return ref_map
 
+    # જે સ્ટોક્સ હજી 52W_Ref માં નથી આવ્યા તેમાંથી એક વખતમાં વધુમાં વધુ 650 સ્ટોક્સ ફેચ કરો
+    missing_df = eq_df[~eq_df["trading_symbol"].isin(ref_map.keys())].head(650)
+
+    if len(missing_df) == 0:
+        print(f"All {len(ref_map)} symbols loaded from {REF_52W_TAB} cache (fast mode).")
+        return ref_map
+
+    print(f"Cached: {len(ref_map)} | Fetching next {len(missing_df)} symbols...")
     to_date = today_str
     from_date = (now_ist - dt.timedelta(days=366)).strftime("%Y-%m-%d")
 
-    test_row = eq_df[eq_df["trading_symbol"] == "ABB"].iloc[0] if "ABB" in eq_df["trading_symbol"].values else eq_df.iloc[0]
-    t_sym, t_stats, t_status = fetch_single_history(token, test_row["instrument_key"], test_row["trading_symbol"], from_date, to_date)
-    print(f"Sample History Check ({t_sym} | {test_row['instrument_key']}): status={t_status}, data={t_stats}")
-
-    ref_rows = []
-    ref_map = {}
-
-    with ThreadPoolExecutor(max_workers=10) as executor:
+    new_count = 0
+    with ThreadPoolExecutor(max_workers=4) as executor:
         futures = {
             executor.submit(
                 fetch_single_history, token, row["instrument_key"], row["trading_symbol"],
                 from_date, to_date
             ): row["trading_symbol"]
-            for _, row in eq_df.iterrows()
+            for _, row in missing_df.iterrows()
         }
         for future in as_completed(futures):
-            sym, stats, _ = future.result()
+            sym, stats = future.result()
             if stats:
                 ref_map[sym] = stats
-                ref_rows.append([sym] + stats)
+                new_count += 1
 
-    print(f"Total 52W History fetched: {len(ref_rows)} / {len(eq_df)}")
-    if len(ref_rows) > 100:
-        ref_rows.sort(key=lambda x: x[0])
+    print(f"Fetched {new_count} new symbols. Total cached now: {len(ref_map)}")
+    if len(ref_map) > 0:
+        ref_rows = [[sym] + val for sym, val in sorted(ref_map.items())]
         ref_headers = ["Symbol", "52W High", "52W High Date", "52W Low", "52W Low Date"]
         ref_ws.clear()
-        ref_ws.update("A1", [[f"REF_V4:{today_str}", f"Total Symbols: {len(ref_rows)}"]])
+        ref_ws.update("A1", [[f"REF_V5:{today_str}", f"Total Symbols: {len(ref_rows)}"]])
         ref_ws.update("A2", [ref_headers] + ref_rows)
-        print(f"Saved {len(ref_rows)} symbols into {REF_52W_TAB}.")
     return ref_map
 def fetch_market_quotes(token, instrument_keys):
     host = "api" + "." + "upstox" + "." + "com"
