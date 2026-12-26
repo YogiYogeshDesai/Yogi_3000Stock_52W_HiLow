@@ -18,7 +18,6 @@ NEW_SHEET_NAME = "Upstox_3000Stock_52weekhi/low"
 DASHBOARD_TAB = "Dashboard"
 MASTER_TAB = "Master_Data"
 
-# માર્કેટ ટાઈમ (9:15 AM થી 3:35 PM IST) માટે False રાખ્યું છે
 DEFAULT_FORCE_RUN = False
 # ==========================================
 
@@ -133,13 +132,11 @@ def main():
     spreadsheet = client.open(NEW_SHEET_NAME)
     ist_now = dt.datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%d-%b-%Y %H:%M:%S")
 
-    # 1. Master_Data ટેબમાં તમામ ~3000 સ્ટોક્સ અપડેટ કરો
     master_ws = get_or_create_worksheet(spreadsheet, MASTER_TAB)
     master_ws.clear()
     master_ws.update("A1", [[f"Last Updated: {ist_now} IST", f"Total Stocks: {len(out_df)}"]])
     master_ws.update("A3", [headers] + out_df.values.tolist())
 
-    # 2. Dashboard ટેબમાં Top 52W High નજીકના સ્ટોક્સ અપડેટ કરો
     dash_ws = get_or_create_worksheet(spreadsheet, DASHBOARD_TAB, rows=500, cols=20)
     near_52w_high = out_df[(out_df["% From 52W High"] <= 3.0) & (out_df["52W High"] > 0)].copy()
     dash_ws.clear()
