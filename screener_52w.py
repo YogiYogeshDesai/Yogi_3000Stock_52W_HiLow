@@ -216,7 +216,6 @@ def parse_dmy(date_str):
 
 def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
     sheet_id = ws.id
-    # જૂના કન્ડિશનલ ફોર્મેટિંગ રૂલ્સ સાફ કરો અને નવા ઉમેરો
     meta = spreadsheet.fetch_sheet_metadata()
     requests_body = []
     for s in meta.get("sheets", []):
@@ -253,10 +252,8 @@ def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
             }
         })
 
-    # 1. FNO માટે આછો વાદળી બેકગ્રાઉન્ડ (Column B -> index 1)
     add_text_rule(1, 2, "FNO", {"red": 0.85, "green": 0.92, "blue": 0.99}, {"red": 0.05, "green": 0.25, "blue": 0.55})
 
-    # 2. Status કોલમ માટે કલર રૂલ્સ
     if status_col_idx is not None:
         green_bg = {"red": 0.85, "green": 0.92, "blue": 0.83}
         green_fg = {"red": 0.10, "green": 0.42, "blue": 0.15}
@@ -273,7 +270,6 @@ def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx):
 
     if requests_body:
         spreadsheet.batch_update({"requests": requests_body})
-
 def main():
     if not is_market_open():
         print("Market closed (outside 9:15 AM - 3:35 PM IST). Skipping update.")
@@ -303,7 +299,7 @@ def main():
 
     for _, row in eq_df.iterrows():
         sym = row["trading_symbol"]
-        fno_tag = row["FNO"]  # FNO અથવા "" (Blank)
+        fno_tag = row["FNO"]
         q = quotes.get(f"NSE_EQ:{sym}") or quotes.get(row["instrument_key"])
         if not q:
             continue
@@ -387,7 +383,6 @@ def main():
     summary_header = [["Updated (IST)", "Total Stocks", "New 52W High", "New 52W Low", "Strong Recovery (>20%)", "Near 52W High (<=3%)"]]
     summary_values = [[ist_now_str, len(rows), new_52w_high_cnt, new_52w_low_cnt, strong_rec_cnt, len(breakout_rows)]]
 
-    # 1. Master_Data અપડેટ
     rows.sort(key=lambda x: (-parse_dmy(x[10]).toordinal(), x[1]))
     master_headers = [
         "FNO", "Symbol", "LTP",
@@ -407,7 +402,6 @@ def main():
         master_ws.format(f"M6:M{lr}", int_fmt)
         apply_sheet_formatting(spreadsheet, master_ws, lr, None)
 
-    # 2. Low_To_Recovery અપડેટ
     recovery_rows.sort(key=lambda x: (-x[8], x[1]))
     rec_headers = [
         "FNO", "Symbol", "LTP", "52W Low", "52W Low Date", "Low Days Ago",
@@ -424,7 +418,6 @@ def main():
         rec_ws.format(f"H6:K{rr}", num_fmt)
         apply_sheet_formatting(spreadsheet, rec_ws, rr, 11)
 
-    # 3. Near_52W_High બ્રેકઆઉટ ટેબ અપડેટ
     breakout_rows.sort(key=lambda x: (x[6], -x[3], x[1]))
     bo_headers = [
         "FNO", "Symbol", "LTP", "Day Chg %", "52W High", "52W High Date",
@@ -432,7 +425,8 @@ def main():
     ]
     bo_ws = get_or_create_worksheet(spreadsheet, HIGH_BREAKOUT_TAB, rows=1500, cols=14)
     bo_ws.clear()
-        bo_ws.update("B5", [bo_headers] + breakout_rows, value_input_option="USER_ENTERED")
+    bo_ws.update("B2", summary_header + summary_values)
+    bo_ws.update("B5", [bo_headers] + breakout_rows, value_input_option="USER_ENTERED")
     if breakout_rows:
         br = 5 + len(breakout_rows)
         bo_ws.format(f"D6:F{br}", num_fmt)
