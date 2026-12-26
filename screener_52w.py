@@ -349,7 +349,6 @@ def apply_sheet_formatting(spreadsheet, ws, last_row, status_col_idx, last_col_i
 
     if requests_body:
         spreadsheet.batch_update({"requests": requests_body})
-)
 def main():
     if not is_market_open():
         print("Market closed (outside 9:15 AM - 3:35 PM IST). Skipping update.")
