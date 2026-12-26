@@ -261,7 +261,19 @@ def main():
             l52, l52_date
         ])
 
-    rows.sort(key=lambda x: x[0])
+    def parse_low_date(row):
+        # row[9] એ "52W Low Date" (DD/MM/YY) છે
+        d_str = row[9]
+        if not d_str:
+            return dt.datetime.min
+        try:
+            return dt.datetime.strptime(d_str, "%d/%m/%y")
+        except Exception:
+            return dt.datetime.min
+
+    # સૌથી તાજેતરની 52W Low Date ઉપર રહેશે (અને સરખી તારીખ હોય તો Symbol મુજબ A-Z)
+    rows.sort(key=lambda x: (-parse_low_date(x).toordinal(), x[0]))
+
 
     headers = [
         "Symbol", "LTP",
