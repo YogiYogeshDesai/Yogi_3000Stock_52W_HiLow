@@ -263,8 +263,9 @@ def main():
             l52, l52_date
         ])
 
-        # Low_To_Recovery માટે ગણતરી (જ્યાં 52W Low > 0 હોય)
+        # Low_To_Recovery માટે ગણતરી (Recovery Rs. અને Recovery % બંને સાથે)
         if l52 > 0:
+            rec_rs = round(ltp - l52, 2)
             rec_pct = round(((ltp - l52) / l52) * 100, 2)
             dist_high_pct = round(((h52 - ltp) / h52) * 100, 2) if h52 > 0 else 0.0
             if rec_pct <= 5.0:
@@ -275,7 +276,7 @@ def main():
                 status = "Recovering"
 
             recovery_rows.append([
-                sym, ltp, l52, l52_date, h52, rec_pct, dist_high_pct, status
+                sym, ltp, l52, l52_date, h52, rec_rs, rec_pct, dist_high_pct, status
             ])
 
     # 1. Master_Data સોર્ટિંગ: સૌથી તાજેતરની 52W Low Date ઉપર રહેશે
@@ -310,10 +311,10 @@ def main():
         master_ws.format(f"J6:J{last_row}", num_fmt)
 
     # 2. Low_To_Recovery ટેબ અપડેટ કરો (સૌથી વધુ Recovery % ઉપર રહેશે)
-    recovery_rows.sort(key=lambda x: (-x[5], x[0]))
+    recovery_rows.sort(key=lambda x: (-x[6], x[0]))
     rec_headers = [
         "Symbol", "LTP", "52W Low", "52W Low Date",
-        "52W High", "Recovery %", "From 52W High %", "Status"
+        "52W High", "Recovery Rs.", "Recovery %", "From 52W High %", "Status"
     ]
 
     rec_ws = get_or_create_worksheet(spreadsheet, "Low_To_Recovery", rows=3500, cols=12)
@@ -325,7 +326,7 @@ def main():
     if len(recovery_rows) > 0:
         num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
         rec_ws.format(f"C6:D{rec_last_row}", num_fmt)
-        rec_ws.format(f"F6:H{rec_last_row}", num_fmt)
+        rec_ws.format(f"F6:I{rec_last_row}", num_fmt)
 
     print(f"Updated {MASTER_TAB} ({len(rows)}) & Low_To_Recovery ({len(recovery_rows)}) from B5.")
 
