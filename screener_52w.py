@@ -275,10 +275,12 @@ def main():
 
     # 4. તમામ પ્રાઇસ કોલમ્સ (C થી H અને J) માં 0.00 ફોર્મેટ સેટ કરો
     last_row = 5 + len(rows)
-if len(rows) > 0:
-    num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
-    master_ws.format(f"C6:H{last_row}", num_fmt)
-    master_ws.format(f"J6:J{last_row}", num_fmt)
+    if len(rows) > 0:
+        num_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}}
+        master_ws.format(f"C6:H{last_row}", num_fmt)
+        master_ws.format(f"J6:J{last_row}", num_fmt)
+
     print(f"Updated {MASTER_TAB} from cell B5 with {len(rows)} stocks (0.00 & DD/MM/YYYY format).")
-if name == "main":
+
+if __name__ == "__main__":
     main()
