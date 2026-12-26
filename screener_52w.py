@@ -276,6 +276,9 @@ def main():
     master_ws.update("B5", [headers] + rows)
 
     print(f"Updated {MASTER_TAB} from cell B5 with {len(rows)} stocks.")
+    
+if __name__ == "__main__":
+    main()
 
-if name == "main":
-main()
+
+
