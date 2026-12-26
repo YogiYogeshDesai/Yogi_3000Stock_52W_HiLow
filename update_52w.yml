@@ -1,0 +1,33 @@
+name: Update 3000 Stocks 52W Hi-Low
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: 'Force run outside market hours'
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    - cron: '*/3 3-10 * * 1-5'
+
+jobs:
+  run-screener:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run 52W Screener Script
+        env:
+          GCP_CREDENTIALS: ${{ secrets.GCP_CREDENTIALS }}
+          FORCE_RUN: ${{ github.event.inputs.force_run }}
+        run: python screener_52w.py
